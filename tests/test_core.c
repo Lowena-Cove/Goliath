@@ -103,6 +103,7 @@ int main(int argc, char **argv) {
     CHECK(gol_route(&conf, &a, GOL_HOST_WINDOWS, GOL_ARCH_X86_64, be, sizeof be) == GOL_VIA_NATIVE);
     CHECK(gol_route(&conf, &a, GOL_HOST_BLISS, GOL_ARCH_X86, be, sizeof be) == GOL_VIA_NONE);
     a.kind = GOL_APP_LINUX; a.arch = GOL_ARCH_X86;
+    CHECK(gol_route(&conf, &a, GOL_HOST_BLISS, GOL_ARCH_X86, be, sizeof be) == GOL_VIA_NATIVE);
     CHECK(gol_route(&conf, &a, GOL_HOST_LINUX, GOL_ARCH_X86_64, be, sizeof be) == GOL_VIA_NATIVE);
     a.arch = GOL_ARCH_ARM64;
     CHECK(gol_route(&conf, &a, GOL_HOST_LINUX, GOL_ARCH_X86_64, be, sizeof be) == GOL_VIA_BACKEND);
