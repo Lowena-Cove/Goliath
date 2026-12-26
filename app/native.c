@@ -21,10 +21,15 @@ static char *apps_dir(const cfg_t *c) {
     return x && *x ? fmt("%s/applications", x) : fmt("%s/.local/share/applications", home());
 }
 static char *slug(const char *name) {
-    char *s = xstrdup(name), *p;
+    char *s = xstrdup(name), *p, *u;
+    unsigned h = 2166136261u;
+    const char *q;
+    for (q = name; *q; q++) h = (h ^ (unsigned char)*q) * 16777619u;
     for (p = s; *p; p++)
         if (!isalnum((unsigned char)*p) && *p != '-' && *p != '_') *p = '_';
-    return s;
+    u = fmt("%s-%08x", s, h);
+    free(s);
+    return u;
 }
 static char *entry_path(const cfg_t *c, const char *name) {
     char *d = apps_dir(c), *s = slug(name), *p;
@@ -76,6 +81,8 @@ static int app_add(cfg_t *c, const char *file, const char *name) {
     char *abs = plat_abspath(file), *self = self_path(), *dir = apps_dir(c), *path, *text, *sec;
     const char *base, *s;
     gol_app a;
+    char *cwd;
+    size_t i;
     if (!abs) die("no such file: %s", file);
     if (identify_path(c, abs, &a)) die("unrecognised file type: %s", file);
     for (base = s = abs; *s; s++) if ((*s == '/' || *s == '\\') && s[1]) base = s + 1;
@@ -83,24 +90,29 @@ static int app_add(cfg_t *c, const char *file, const char *name) {
     if (strpbrk(name, "\r\n") || strpbrk(abs, "\r\n")) die("names may not contain line breaks");
     if (plat_mkdirs(dir)) die("cannot create %s", dir);
     path = entry_path(c, name);
+    cwd = xstrdup(abs);
+    for (i = strlen(cwd); i > 1 && cwd[i - 1] != '/' && cwd[i - 1] != '\\'; i--) {}
+    cwd[i > 1 ? i - 1 : 1] = 0;
     if (plat_host() == GOL_HOST_MACOS) {
         char *m = fmt("%s/Contents/MacOS", path), *run = fmt("%s/run", m),
              *plist = fmt("%s/Contents/Info.plist", path), *q = sh_quote(abs), *g = sh_quote(self);
         if (plat_mkdirs(m)) die("cannot create %s", m);
-        text = fmt("#!/bin/sh\nexec %s run %s\n", g, q);
+        char *d = sh_quote(cwd);
+        text = fmt("#!/bin/sh\ncd %s && exec %s run %s\n", d, g, q);
+        free(d);
         write_exec(run, text);
         write_exec(plist, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>"
                    "<key>CFBundleExecutable</key><string>run</string></dict></plist>\n");
         free(m); free(run); free(plist); free(q); free(g);
     } else if (plat_host() == GOL_HOST_WINDOWS) {
         if (strpbrk(abs, "%\"")) die("this file name cannot be used in a launcher");
-        text = fmt("@echo off\r\n\"%s\" run \"%s\" %%*\r\n", self, abs);
+        text = fmt("@echo off\r\ncd /d \"%s\"\r\n\"%s\" run \"%s\" %%*\r\n", cwd, self, abs);
         write_exec(path, text);
     } else {
         char *g = desktop_quote(self), *q = desktop_quote(abs);
         text = fmt("[Desktop Entry]\nType=Application\nName=%s\nExec=%s run %s\n"
-                   "Terminal=false\nCategories=%s;\nX-Goliath-Kind=%s\n",
-                   name, g, q, a.kind == GOL_APP_ROM ? "Game;Emulator" : "Utility",
+                   "Path=%s\nTerminal=false\nCategories=%s;\nX-Goliath-Kind=%s\n",
+                   name, g, q, cwd, a.kind == GOL_APP_ROM ? "Game;Emulator" : "Utility",
                    gol_kind_name(a.kind));
         write_exec(path, text);
         free(g); free(q);
@@ -109,7 +121,7 @@ static int app_add(cfg_t *c, const char *file, const char *name) {
     cfg_set(c, sec, "file", abs);
     cfg_save(c);
     printf("Added '%s' -> %s\n", name, path);
-    free(abs); free(self); free(dir); free(path); free(text); free(sec);
+    free(abs); free(self); free(dir); free(path); free(text); free(sec); free(cwd);
     return 0;
 }
 

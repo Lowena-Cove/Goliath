@@ -60,7 +60,7 @@ static int nopts;
 static const char *shot_path;
 static gol_conf conf;
 static SDL_Scancode keymap[16], key_save, key_load, key_quit;
-static int padmap[16];
+static int padmap[16], trigger[16];
 static int want_shot, running = 1;
 
 /* HW rendering */
@@ -94,7 +94,7 @@ static void set_opt(const char *k, const char *v, int user) {
     int i;
     for (i = 0; i < nopts; i++)
         if (!strcmp(opts[i].key, k)) {
-            if (user || !opts[i].user) { free(opts[i].val); opts[i].val = SDL_strdup(v); opts[i].user |= user; }
+            if (user || !opts[i].user) { SDL_free(opts[i].val); opts[i].val = SDL_strdup(v); opts[i].user |= user; }
             return;
         }
     if (nopts < MAXOPT) {
@@ -299,8 +299,12 @@ static void load_bindings(void) {
     for (i = 0; i < 16; i++) {
         char v[32];
         keymap[i] = bound_key(names[i]);
-        padmap[i] = gol_conf_get(&conf, "retro.pad", names[i], v, sizeof v) ?
-                    (int)SDL_GameControllerGetButtonFromString(v) : -1;
+        padmap[i] = -1;
+        trigger[i] = -1;
+        if (gol_conf_get(&conf, "retro.pad", names[i], v, sizeof v)) {
+            padmap[i] = (int)SDL_GameControllerGetButtonFromString(v);
+            if (padmap[i] < 0) trigger[i] = (int)SDL_GameControllerGetAxisFromString(v);
+        }
     }
     key_save = bound_key("save_state");
     key_load = bound_key("load_state");
@@ -312,6 +316,8 @@ static int16_t joypad(unsigned port, unsigned id) {
     if (port == 0 && keymap[id] && k[keymap[id]]) return 1;
     if (pad[port] && padmap[id] >= 0 &&
         SDL_GameControllerGetButton(pad[port], (SDL_GameControllerButton)padmap[id])) return 1;
+    if (pad[port] && trigger[id] >= 0 &&
+        SDL_GameControllerGetAxis(pad[port], (SDL_GameControllerAxis)trigger[id]) > 16384) return 1;
     return 0;
 }
 static int16_t input_state(unsigned port, unsigned device, unsigned index, unsigned id) {

@@ -114,6 +114,26 @@ static char *resolve(const char *prog, const char *root) {
     return NULL;
 }
 
+/* Interpreter from the #! line (with its optional argument); sh if unreadable. */
+static void shebang(const char *path, list_t *argv) {
+    char line[512], *s, *arg;
+    FILE *f = fopen(path, "rb");
+    if (f && fgets(line, sizeof line, f) && line[0] == '#' && line[1] == '!') {
+        line[strcspn(line, "\r\n")] = 0;
+        for (s = line + 2; *s == ' ' || *s == '\t'; s++) {}
+        for (arg = s; *arg && *arg != ' ' && *arg != '\t'; arg++) {}
+        if (*arg) { *arg++ = 0; while (*arg == ' ' || *arg == '\t') arg++; }
+        if (*s) {
+            list_add(argv, s);
+            if (*arg) list_add(argv, arg);
+            fclose(f);
+            return;
+        }
+    }
+    if (f) fclose(f);
+    list_add(argv, "/bin/sh");
+}
+
 int plan_build(const cfg_t *c, const char *path, const char *backend,
                char **args, int nargs, plan_t *p, char **err) {
     char *abs = plat_abspath(path), *id, *prefix, *sec, *core = NULL, *key, *env;
@@ -122,18 +142,24 @@ int plan_build(const cfg_t *c, const char *path, const char *backend,
     list_t tok = {0};
     vars_t v;
     size_t i;
-    int j;
+    int j, chosen;
     memset(p, 0, sizeof *p);
     if (!abs) { *err = fmt("no such file: %s", path); return -1; }
     if (identify_path(c, abs, &p->app)) { *err = fmt("unrecognised file type: %s", path); return -1; }
     p->via = gol_route(&c->core, &p->app, plat_host(), plat_arch(), slot, sizeof slot);
+    chosen = backend != NULL;
     if (!backend) {
         sec = fmt("app.%s", abs);
         backend = cfg_get(c, sec, "backend");
         free(sec);
+        chosen = backend != NULL;
     }
     if (!backend) {
+        size_t n;
         backend = be_default(c, slot);
+        for (n = 0; n < c->n; n++)
+            if (c->v[n].user && !strcmp(c->v[n].sec, "defaults") && !strcmp(c->v[n].key, slot))
+                chosen = 1;
         if (p->app.kind == GOL_APP_LINUX && p->via == GOL_VIA_BACKEND &&
             plat_host() == GOL_HOST_LINUX) backend = be_default(c, "linux.foreign");
     }
@@ -156,11 +182,41 @@ int plan_build(const cfg_t *c, const char *path, const char *backend,
         *err = fmt("backend '%s' handles %s apps, not %s", backend, e, slot);
         return -1;
     }
+    /* A backend the user chose (flag, pin or own default) that has a command
+     * replaces the native, WSL or VM route. */
+    if (chosen && p->via != GOL_VIA_BACKEND) {
+        const char *k = be_get(c, backend, "command"), *base = be_get(c, backend, "slot");
+        if (k && *k && strcmp(k, "{app} {args}") && base && !strcmp(base, slot))
+            p->via = GOL_VIA_BACKEND;
+    }
     if (p->via == GOL_VIA_NATIVE) {
+        char *k = fmt("%s.%s", gol_host_name(plat_host()), p->app.format);
+        const char *tmpl = cfg_get(c, "native", k);
+        free(k);
+        if (tmpl) {
+            list_t t = {0};
+            size_t n;
+            tokenize(tmpl, &t);
+            for (n = 0; n < t.n; n++) {
+                if (!strcmp(t.v[n], "{args}"))
+                    for (j = 0; j < nargs; j++) list_add(&p->argv, args[j]);
+                else if (!strcmp(t.v[n], "{app}")) list_add(&p->argv, abs);
+                else list_add(&p->argv, t.v[n]);
+            }
+            list_free(&t);
+            return 0;
+        }
         /* a script without the executable bit is handed to sh */
         if (p->app.kind == GOL_APP_SCRIPT) {
             char *x = plat_which(abs);
-            if (!x) list_add(&p->argv, "/bin/sh");
+            if (!x) shebang(abs, &p->argv);
+            free(x);
+        } else if (p->app.kind == GOL_APP_LINUX || p->app.kind == GOL_APP_BSD) {
+            char *x = plat_which(abs);
+            if (!x) {
+                *err = fmt("%s is not executable; run: chmod +x on it", abs);
+                return -1;
+            }
             free(x);
         }
         list_add(&p->argv, abs);
@@ -189,7 +245,7 @@ int plan_build(const cfg_t *c, const char *path, const char *backend,
         }
         list_add(&p->argv, "wsl.exe");
         list_add(&p->argv, "-e");
-        if (p->app.kind == GOL_APP_SCRIPT) list_add(&p->argv, "sh");
+        if (p->app.kind == GOL_APP_SCRIPT) shebang(abs, &p->argv);
         else if (p->app.kind != GOL_APP_LINUX) {
             list_add(&p->argv, "goliath"); list_add(&p->argv, "run");
         }
@@ -233,10 +289,22 @@ int plan_build(const cfg_t *c, const char *path, const char *backend,
         }
     }
     env = xstrdup(be_get(c, backend, "env") ? be_get(c, backend, "env") : "");
-    for (key = strtok(env, ";"); key; key = strtok(NULL, ";")) {
-        char *x = expand(key, &v);
-        list_add(&p->env, x);
-        free(x);
+    /* ';' separates variables; "\;" is a literal semicolon */
+    for (key = env; *key;) {
+        char *r = key, *w = key, *x;
+        int more;
+        while (*r && *r != ';') {
+            if (*r == '\\' && r[1] == ';') r++;
+            *w++ = *r++;
+        }
+        more = *r == ';';
+        *w = 0;
+        if (*key) {
+            x = expand(key, &v);
+            list_add(&p->env, x);
+            free(x);
+        }
+        key = r + more;
     }
     if (p->argv.n) {
         char *full = resolve(p->argv.v[0], root);

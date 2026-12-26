@@ -28,6 +28,8 @@ char *plat_which(const char *prog);            /* search PATH */
 char *plat_self_dir(void);
 void plat_setenv(const char *k, const char *v);
 int plat_jobs(void);
+void plat_remove_tree(const char *p);
+int plat_pid_matches(long pid, const char *needle);
 /* env is a list of "K=V" applied on top of the current environment. */
 int plat_spawn(char **argv, const list_t *env, const char *cwd, int detach,
                const char *logfile);

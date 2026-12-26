@@ -1,4 +1,5 @@
 #define _DEFAULT_SOURCE
+#define _POSIX_C_SOURCE 200809L
 #define _DARWIN_C_SOURCE
 #include <sys/stat.h>
 #include <errno.h>
@@ -14,6 +15,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/wait.h>
+#include <dirent.h>
 #include <sys/utsname.h>
 #define PATHSEP ':'
 #ifdef __APPLE__
@@ -126,8 +128,14 @@ char *plat_which(const char *prog) {
     static const char *const ext[] = {"", ".exe", ".bat", ".cmd"};
     size_t ne = plat_host() == GOL_HOST_WINDOWS ? 4 : 1, i;
     const char *path = getenv("PATH");
-    if (strchr(prog, '/') || strchr(prog, '\\'))
-        return is_exec(prog) ? xstrdup(prog) : NULL;
+    if (strchr(prog, '/') || strchr(prog, '\\')) {
+        for (i = 0; i < ne; i++) {
+            char *f = fmt("%s%s", prog, ext[i]);
+            if (is_exec(f)) return f;
+            free(f);
+        }
+        return NULL;
+    }
     while (path && *path) {
         const char *e = strchr(path, PATHSEP);
         int n = (int)(e ? e - path : (long)strlen(path));
@@ -173,6 +181,87 @@ static void apply_env(const list_t *env) {
         if (eq) { *eq = 0; plat_setenv(k, eq + 1); }
         free(k);
     }
+}
+/* Symbolic links are removed, never followed. */
+void plat_remove_tree(const char *p) {
+#ifdef _WIN32
+    WIN32_FIND_DATAA d;
+    DWORD at = GetFileAttributesA(p);
+    char *pat;
+    HANDLE h;
+    if (at == INVALID_FILE_ATTRIBUTES) return;
+    SetFileAttributesA(p, at & ~FILE_ATTRIBUTE_READONLY);
+    if (!(at & FILE_ATTRIBUTE_DIRECTORY)) { DeleteFileA(p); return; }
+    if (!(at & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        pat = fmt("%s\\*", p);
+        h = FindFirstFileA(pat, &d);
+        free(pat);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (strcmp(d.cFileName, ".") && strcmp(d.cFileName, "..")) {
+                    char *c = fmt("%s\\%s", p, d.cFileName);
+                    plat_remove_tree(c);
+                    free(c);
+                }
+            } while (FindNextFileA(h, &d));
+            FindClose(h);
+        }
+    }
+    RemoveDirectoryA(p);
+#else
+    struct stat s;
+    if (lstat(p, &s)) return;
+    if (S_ISDIR(s.st_mode)) {
+        DIR *d = opendir(p);
+        struct dirent *e;
+        if (d) {
+            while ((e = readdir(d)))
+                if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) {
+                    char *c = fmt("%s/%s", p, e->d_name);
+                    plat_remove_tree(c);
+                    free(c);
+                }
+            closedir(d);
+        }
+        rmdir(p);
+    } else unlink(p);
+#endif
+}
+/* Is `pid` the process we started? Guards against reused PIDs. */
+int plat_pid_matches(long pid, const char *needle) {
+    if (!plat_pid_alive(pid)) return 0;
+#ifdef _WIN32
+    {
+        char img[1024];
+        DWORD n = sizeof img;
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+        int ok = h && QueryFullProcessImageNameA(h, 0, img, &n) && strstr(img, "qemu");
+        (void)needle;
+        if (h) CloseHandle(h);
+        return ok;
+    }
+#else
+    {
+        char *cmd, buf[8192];
+        size_t n = 0, i;
+        FILE *f;
+        cmd = fmt("/proc/%ld/cmdline", pid);
+        f = fopen(cmd, "rb");
+        free(cmd);
+        if (f) {
+            n = fread(buf, 1, sizeof buf - 1, f);
+            fclose(f);
+            for (i = 0; i < n; i++) if (!buf[i]) buf[i] = ' ';
+        } else {
+            cmd = fmt("ps -p %ld -ww -o command=", pid);
+            f = popen(cmd, "r");
+            free(cmd);
+            if (f) { n = fread(buf, 1, sizeof buf - 1, f); pclose(f); }
+        }
+        buf[n] = 0;
+        return strstr(buf, needle) != NULL;
+    }
+#endif
 }
 int plat_jobs(void) {
 #ifdef _WIN32

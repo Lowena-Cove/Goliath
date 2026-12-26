@@ -253,8 +253,16 @@ static int detect_rom(src_t *s, const gol_conf *conf, const char *name, gol_app 
         if (e && name[e - 1] == '.' && n - e && n - e < sizeof ext) {
             for (i = 0; i < n - e; i++) ext[i] = low(name[e + i]);
             ext[n - e] = 0;
-            if (gol_conf_get(conf, "extensions", ext, val, sizeof val))
-                return set(o, GOL_APP_ROM, GOL_ARCH_UNKNOWN, "rom", val);
+            if (gol_conf_get(conf, "extensions", ext, val, sizeof val)) {
+                /* "console", or "kind:format" for non-ROM types */
+                size_t c = 0;
+                while (val[c] && val[c] != ':') c++;
+                if (!val[c]) return set(o, GOL_APP_ROM, GOL_ARCH_UNKNOWN, "rom", val);
+                val[c] = 0;
+                for (i = GOL_APP_WINDOWS; i < GOL_APP_KIND_COUNT; i++)
+                    if (len_(gol_kind_name((gol_kind)i)) == c && eq(val, gol_kind_name((gol_kind)i), c))
+                        return set(o, (gol_kind)i, GOL_ARCH_UNKNOWN, val + c + 1, "");
+            }
         }
     }
     if (!sys) return -1;

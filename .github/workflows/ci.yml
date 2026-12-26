@@ -24,7 +24,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S . -B build -G "Visual Studio 17 2022" -DGOLIATH_RETRO=OFF
+      - run: cmake -S . -B build -DGOLIATH_RETRO=OFF
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
       - name: Run a native Windows program through Goliath

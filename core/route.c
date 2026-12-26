@@ -62,7 +62,9 @@ gol_via gol_route(const gol_conf *conf, const gol_app *app, gol_host host,
     /* a native route with a foreign CPU needs an emulating backend */
     if (v == GOL_VIA_NATIVE && app->arch != GOL_ARCH_UNKNOWN &&
         app->arch != GOL_ARCH_UNIVERSAL && app->arch != harch) {
-        if (!gol_conf_get(conf, "arch", gol_arch_name(harch), val, sizeof val) ||
+        join(key, sizeof key, gol_host_name(host), gol_arch_name(harch));
+        if ((!gol_conf_get(conf, "arch", key, val, sizeof val) &&
+             !gol_conf_get(conf, "arch", gol_arch_name(harch), val, sizeof val)) ||
             !has_word(val, gol_arch_name(app->arch)))
             v = GOL_VIA_BACKEND;
     }

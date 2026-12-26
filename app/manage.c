@@ -47,6 +47,10 @@ static int ends(const char *s, const char *suf) {
     size_t a = strlen(s), b = strlen(suf);
     return a >= b && !strcmp(s + a - b, suf);
 }
+static int is_archive(const char *s) {
+    return ends(s, ".tar.gz") || ends(s, ".tgz") || ends(s, ".tar.xz") ||
+           ends(s, ".tar.zst") || ends(s, ".tar.bz2") || ends(s, ".tar") || ends(s, ".zip");
+}
 static int safe_name(const char *n) {
     const char *s;
     if (!*n || *n == '-' || *n == '.') return 0;
@@ -54,12 +58,6 @@ static int safe_name(const char *n) {
         if (!isalnum((unsigned char)*s) && !strchr("-_.", *s)) return 0;
     return 1;
 }
-static void remove_tree(const char *dir) {
-    if (!plat_exists(dir)) return;
-    if (plat_host() == GOL_HOST_WINDOWS) run_argv(NULL, "cmd", "/c", "rmdir", "/s", "/q", dir, NULL);
-    else run_argv(NULL, "rm", "-rf", "--", dir, NULL);
-}
-
 /* Fetch a fork or alternative (git URL, archive URL or local directory) and
  * run the backend's build steps. */
 static int backend_install(cfg_t *c, const char *name, int yes) {
@@ -72,9 +70,18 @@ static int backend_install(cfg_t *c, const char *name, int yes) {
     if (strncmp(src, "https://", 8) && strncmp(src, "file://", 7) && !plat_isdir(src))
         die("source must be an https:// URL, file:// URL or local directory: %s", src);
     if (ref && *ref == '-') die("invalid ref: %s", ref);
-    for (i = 0; i < c->n; i++)
-        if (!strcmp(c->v[i].sec, sec) && !strcmp(c->v[i].key, "build"))
-            list_add(&steps, c->v[i].val);
+    if (!is_archive(src)) {
+        const char *from = name;
+        int depth;
+        for (depth = 0; from && depth < 4 && !steps.n; depth++) {
+            char *s = fmt("backend.%s", from);
+            for (i = 0; i < c->n; i++)
+                if (!strcmp(c->v[i].sec, s) && !strcmp(c->v[i].key, "build"))
+                    list_add(&steps, c->v[i].val);
+            from = cfg_get(c, s, "base");
+            free(s);
+        }
+    }
 
     printf("Backend : %s\nSource  : %s%s%s\n", name, src, ref ? " @ " : "", ref ? ref : "");
     for (i = 0; i < steps.n; i++) printf("Build   : %s\n", steps.v[i]);
@@ -87,15 +94,13 @@ static int backend_install(cfg_t *c, const char *name, int yes) {
     base = fmt("%s/backends/%s", plat_data_dir(), name);
     dir = fmt("%s/src", base);
     root = fmt("%s/root", base);
-    remove_tree(dir);
-    remove_tree(root);
+    plat_remove_tree(dir);
+    plat_remove_tree(root);
     if (plat_mkdirs(base)) die("cannot create %s", base);
 
     if (plat_isdir(src)) {
         final = plat_abspath(src);
-    } else if (ends(src, ".tar.gz") || ends(src, ".tgz") || ends(src, ".tar.xz") ||
-               ends(src, ".tar.zst") || ends(src, ".tar.bz2") || ends(src, ".tar") ||
-               ends(src, ".zip")) {
+    } else if (is_archive(src)) {
         char *file = fmt("%s/download", base);
         if (run_argv(NULL, "curl", "-fL", "--retry", "3", "-o", file, "--", src, NULL))
             die("download failed");
@@ -208,7 +213,10 @@ int cmd_backend(cfg_t *c, int argc, char **argv) {
         const char *slot;
         if (argc < 3) die("usage: goliath backend use SLOT NAME");
         slot = be_get(c, argv[2], "slot");
-        if (!slot || strcmp(slot, argv[1])) die("'%s' is not a %s backend", argv[2], argv[1]);
+        /* "linux.foreign" is a second default within the linux slot */
+        if (!slot || strncmp(slot, argv[1], strlen(slot)) ||
+            (argv[1][strlen(slot)] && argv[1][strlen(slot)] != '.'))
+            die("'%s' is not a %s backend", argv[2], argv[1]);
         cfg_set(c, "defaults", argv[1], argv[2]);
         cfg_save(c);
         return 0;
@@ -221,10 +229,22 @@ int cmd_backend(cfg_t *c, int argc, char **argv) {
         if (!safe_name(argv[1])) die("name may only contain letters, digits, - _ .");
         if (!*be_default(c, argv[2])) die("unknown slot: %s", argv[2]);
         if (be_preset(c, argv[1])) die("'%s' is a shipped backend; use 'backend set'", argv[1]);
-        base = argc > 4 ? argv[4] : be_default(c, argv[2]);
+        sec = fmt("backend.%s", argv[1]);
+        base = argc > 4 ? argv[4] : cfg_get(c, sec, "base");
+        if (!base) base = be_default(c, argv[2]);
+        free(sec);
+        if (!strcmp(base, argv[1])) {
+            /* this fork is the current default: fall back to the shipped one */
+            base = NULL;
+            for (size_t i = 0; i < c->n && !base; i++)
+                if (!c->v[i].user && !strcmp(c->v[i].sec, "defaults") && !strcmp(c->v[i].key, argv[2]))
+                    base = c->v[i].val;
+            if (!base) die("name a base backend");
+        }
         if (!be_get(c, base, "slot") || strcmp(be_get(c, base, "slot"), argv[2]))
             die("base '%s' is not a %s backend", base, argv[2]);
         sec = fmt("backend.%s", argv[1]);
+        base = xstrdup(base); /* cfg_set frees the value it replaces */
         cfg_set(c, sec, "slot", argv[2]);
         cfg_set(c, sec, "base", base);
         cfg_set(c, sec, "source", argv[3]);
@@ -261,11 +281,15 @@ int cmd_backend(cfg_t *c, int argc, char **argv) {
         size_t i = 0;
         if (!safe_name(argv[1]) || !be_get(c, argv[1], "slot")) die("unknown backend: %s", argv[1]);
         base = fmt("%s/backends/%s", plat_data_dir(), argv[1]);
-        remove_tree(base);
+        plat_remove_tree(base);
         cfg_del(c, sec, NULL);
         while (i < c->n)
             if (c->v[i].user && !strcmp(c->v[i].sec, "defaults") && !strcmp(c->v[i].val, argv[1]))
-                cfg_del(c, "defaults", c->v[i].key);
+            {
+                char *key = xstrdup(c->v[i].key); /* cfg_del frees the entry */
+                cfg_del(c, "defaults", key);
+                free(key);
+            }
             else i++;
         cfg_save(c);
         free(sec); free(base);

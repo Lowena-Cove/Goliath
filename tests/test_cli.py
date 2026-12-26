@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """End-to-end tests of the goliath CLI and libretro frontend. Usage: test_cli.py BUILD_DIR"""
-import json, os, shutil, stat, subprocess, sys, tempfile, unittest, zipfile
+import glob, json, os, shutil, stat, subprocess, sys, tempfile, unittest, zipfile
 
 BUILD = os.path.abspath(sys.argv.pop(1) if len(sys.argv) > 1 else "build")
 GOL = os.path.join(BUILD, "goliath")
@@ -175,7 +175,7 @@ class Custom(unittest.TestCase):
         self.fake("wine")
         app = self.exe('odd $dir "x" 100%.exe')
         self.gol("app", "add", app, "My Game")
-        entry = self.p("share/applications/goliath-My_Game.desktop")
+        entry, = glob.glob(self.p("share/applications/goliath-My_Game-*.desktop"))
         with open(entry) as f:
             text = f.read()
         self.assertIn("Name=My Game", text)
@@ -193,6 +193,56 @@ class Custom(unittest.TestCase):
         self.gol("app", "associate")
         with open(self.p("share/applications/goliath.desktop")) as f:
             self.assertIn("application/x-msdownload", f.read())
+
+
+class Regressions(unittest.TestCase):
+    setUp, tearDown, p, write, gol, exe, fake = (Cli.setUp, Cli.tearDown, Cli.p, Cli.write,
+                                                 Cli.gol, Cli.exe, Cli.fake)
+
+    def test_remove_default_fork_and_readd(self):
+        self.gol("backend", "add", "w1", "windows", "https://e.invalid/a")
+        self.gol("backend", "use", "windows", "w1")
+        self.gol("backend", "use", "android", "atl")
+        self.gol("backend", "add", "w1", "windows", "https://e.invalid/b")
+        self.fake("wine")
+        self.assertIn("PROG=", self.gol("run", self.exe()).stdout)
+        self.gol("backend", "remove", "w1")
+        self.gol("backend", "use", "linux.foreign", "qemu-user")
+
+    def test_chosen_backend_replaces_vm_route(self):
+        elf = bytearray(64); elf[:8] = b"\x7fELF\x02\x01\x01\x09"; elf[18] = 62
+        app = self.write("freebsd.bin", bytes(elf))
+        self.assertIn("via     : vm", self.gol("run", "--dry-run", app).stdout)
+        self.gol("backend", "add", "mybsd", "bsd", "https://e.invalid/x")
+        self.gol("backend", "set", "mybsd", "command=mybsdrun {app}")
+        self.fake("mybsdrun")
+        self.assertIn(f"ARG={app}", self.gol("run", "--backend", "mybsd", app).stdout)
+
+    def test_shebang_and_non_executable(self):
+        s = self.write("s.py", b"#!/usr/bin/env python3\nprint('py ran')\n")
+        self.assertEqual(self.gol("run", s).stdout, "py ran\n")
+        elf = bytearray(64); elf[:7] = b"\x7fELF\x02\x01\x01"; elf[18] = 62
+        self.assertIn("not executable", self.gol("run", self.write("a.out", bytes(elf)), code=2).stderr)
+
+    def test_env_escape_and_custom_prefix_variable(self):
+        self.fake("wine")
+        self.gol("backend", "set", "wine", "env=FORK_A=x=n\\;y=n;FORK_DIR={prefix}")
+        out = self.gol("run", self.exe()).stdout
+        self.assertIn("FORK_A=x=n;y=n\n", out)
+        d = [l for l in out.splitlines() if l.startswith("FORK_DIR=")][0][9:]
+        self.assertTrue(os.path.isdir(d))
+
+    def test_similar_names_do_not_collide(self):
+        self.env["XDG_DATA_HOME"] = self.p("share")
+        self.gol("app", "add", self.exe(), "Foo Bar")
+        self.gol("app", "add", self.exe("b.exe"), "Foo_Bar")
+        self.gol("app", "remove", "Foo Bar")
+        self.assertEqual(len(glob.glob(self.p("share/applications/*.desktop"))), 1)
+
+    def test_extension_can_name_any_kind(self):
+        self.write("cfg/goliath.ini", b"[extensions]\nwsf = windows:batch\n")
+        j = json.loads(self.gol("identify", "--json", self.write("x.wsf", bytes(16))).stdout)
+        self.assertEqual((j["kind"], j["format"]), ("windows", "batch"))
 
 
 @unittest.skipUnless(os.path.exists(os.path.join(BUILD, "goliath-retro")), "no SDL2")

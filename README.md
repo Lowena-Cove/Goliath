@@ -42,7 +42,8 @@ goliath gui
 
 Limits set by the underlying projects: ATL and Darling run only part of their platforms' apps,
 touchHLE runs early 32-bit iPhone OS apps, ipaSim only simple apps. Goliath does not include
-them; install each yourself or with `goliath backend install`. BlissOS cannot execute binary
+them; install each yourself or with `goliath backend install`. The `build` recipes for source
+installs follow upstream documentation and have not been run by Goliath's tests. BlissOS cannot execute binary
 apps until its kernel has user mode and a program loader.
 
 ## Customising

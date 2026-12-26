@@ -69,21 +69,22 @@ static int cmd_run(cfg_t *c, int argc, char **argv) {
         return vm_run(c, p.argv.v[3], abs, args, n);
     }
     /* per-app prefixes, Proton style */
-    for (k = 0; k < p.env.n; k++) {
-        char *eq = strchr(p.env.v[k], '=');
-        if (eq && (!strncmp(p.env.v[k], "WINEPREFIX=", 11) ||
-                   !strncmp(p.env.v[k], "STEAM_COMPAT_", 13) ||
-                   !strncmp(p.env.v[k], "ANDROID_APP_DATA_DIR=", 21) ||
-                   !strncmp(p.env.v[k], "DPREFIX=", 8))) {
-            /* Darling creates its own prefix and rejects an existing one. */
-            char *dir = xstrdup(eq + 1), *s;
-            if (!strncmp(p.env.v[k], "DPREFIX=", 8)) {
-                for (s = dir + strlen(dir); s > dir && *s != '/'; s--) {}
-                *s = 0;
+    {
+        char *root = fmt("%s/prefixes/", plat_data_dir());
+        for (k = 0; k < p.env.n; k++) {
+            char *eq = strchr(p.env.v[k], '=');
+            if (eq && !strncmp(eq + 1, root, strlen(root))) {
+                char *dir = xstrdup(eq + 1), *s;
+                /* Darling creates its own prefix and rejects an existing one. */
+                if (!strncmp(p.env.v[k], "DPREFIX=", 8)) {
+                    for (s = dir + strlen(dir); s > dir && *s != '/'; s--) {}
+                    *s = 0;
+                }
+                plat_mkdirs(dir);
+                free(dir);
             }
-            plat_mkdirs(dir);
-            free(dir);
         }
+        free(root);
     }
     return plat_spawn(p.argv.v, &p.env, NULL, 0, NULL);
 }

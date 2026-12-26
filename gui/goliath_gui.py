@@ -4,9 +4,6 @@ import json, os, queue, shutil, subprocess, sys, threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-SLOTS = ("windows", "linux", "bsd", "android", "macos", "ios", "retro")
-
-
 def find_binary():
     here = os.path.dirname(os.path.abspath(__file__))
     for c in (os.environ.get("GOLIATH_BIN"), os.path.join(here, "goliath"),
@@ -127,7 +124,7 @@ class Goliath(tk.Tk):
             return
         self.info.set(f"{j['kind']} ({j['format']}, {j['arch']}{' ' + j['system'] if j['system'] else ''})"
                       f" — runs via {j['via']}")
-        slot = {"rom": "retro", "script": "linux", "unknown": ""}.get(j["kind"], j["kind"])
+        slot = next((b["slot"] for b in self.backends if b["name"] == j["backend"]), "")
         self.combo["values"] = [b["name"] for b in self.backends if b["slot"] == slot]
         self.choice.set(j["backend"])
 
@@ -238,7 +235,8 @@ class Goliath(tk.Tk):
         name = simpledialog.askstring("Add fork", "Short name (letters, digits, - _ .):")
         if not name:
             return
-        slot = simpledialog.askstring("Add fork", "App type: " + ", ".join(SLOTS))
+        slots = sorted({b["slot"] for b in self.backends})
+        slot = simpledialog.askstring("Add fork", "App type: " + ", ".join(slots))
         url = slot and simpledialog.askstring("Add fork", "Paste the git or release-archive URL:")
         if url and self.checked("backend", "add", name, slot.strip(), url.strip()):
             self.refresh(name)

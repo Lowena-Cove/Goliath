@@ -123,6 +123,8 @@ void cfg_del(cfg_t *c, const char *sec, const char *key) {
     c->n = n;
 }
 void cfg_set(cfg_t *c, const char *sec, const char *key, const char *val) {
-    cfg_del(c, sec, key);
-    cfg_add(c, sec, key, val);
+    char *s = xstrdup(sec), *k = xstrdup(key), *v = xstrdup(val);
+    cfg_del(c, s, k);
+    cfg_add(c, s, k, v);
+    free(s); free(k); free(v);
 }

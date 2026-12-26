@@ -10,7 +10,7 @@
 #endif
 
 typedef struct {
-    const char *name, *image, *port, *mem, *cpus, *timeout, *qemu, *size, *user;
+    const char *name, *image, *port, *mem, *cpus, *timeout, *qemu, *size, *user, *groups, *sudo, *poweroff;
     char *dir, *disk, *base, *key, *seed, *pid, *log, *hosts;
 } vm_t;
 
@@ -35,6 +35,9 @@ static void vm_init(const cfg_t *c, const char *name, vm_t *m) {
     m->qemu = opt(c, name, "qemu");
     m->size = opt(c, name, "disk");
     m->user = opt(c, name, "user");
+    m->groups = opt(c, name, "groups");
+    m->sudo = opt(c, name, "sudo");
+    m->poweroff = opt(c, name, "poweroff");
     m->dir = fmt("%s/vm/%s", plat_data_dir(), m->name);
     m->disk = fmt("%s/disk.qcow2", m->dir);
     m->base = fmt("%s/base.img", m->dir);
@@ -50,7 +53,7 @@ static int running(const vm_t *m) {
     if (!f) return 0;
     if (fscanf(f, "%ld", &p) != 1) p = 0;
     fclose(f);
-    return plat_pid_alive(p);
+    return plat_pid_matches(p, m->disk);
 }
 static int sp(list_t *a, const char *logfile, int detach) {
     int rc = plat_spawn(a->v, NULL, NULL, detach, logfile);
@@ -101,7 +104,10 @@ static void vm_setup(const vm_t *m) {
     fclose(f);
     pk[strcspn(pk, "\r\n")] = 0;
     text = fmt("#cloud-config\nusers:\n  - name: %s\n    shell: /bin/sh\n"
-               "    ssh_authorized_keys:\n      - %s\n", m->user, pk);
+               "%s%s%s%s%s%s"
+               "    ssh_authorized_keys:\n      - %s\n", m->user,
+               *m->groups ? "    groups: " : "", m->groups, *m->groups ? "\n" : "",
+               *m->sudo ? "    sudo: " : "", m->sudo, *m->sudo ? "\n" : "", pk);
     write_file(ud, text);
     free(text);
     text = fmt("instance-id: goliath-%s\nlocal-hostname: goliath-%s\n", m->name, m->name);
@@ -151,6 +157,10 @@ static void vm_start(const vm_t *m) {
     char *ql;
     if (!plat_exists(m->disk) || !plat_exists(m->seed)) vm_setup(m);
     if (!running(m)) {
+        char *q = plat_which(m->qemu);
+        if (!q) die("%s is not installed", m->qemu);
+        free(q);
+        remove(m->pid);
         const char *accel = plat_host() == GOL_HOST_LINUX ? "kvm" :
                             plat_host() == GOL_HOST_MACOS ? "hvf" :
                             plat_host() == GOL_HOST_WINDOWS ? "whpx" : "tcg";
@@ -174,6 +184,8 @@ static void vm_start(const vm_t *m) {
     for (; left > 0; left -= 3) {
         if (!ssh_run(m, "true", ql)) { free(ql); return; }
         NAP();
+        if (left < atol(m->timeout) - 6 && !running(m))
+            die("QEMU exited; see %s/qemu.log", m->dir);
     }
     die("guest did not accept ssh in %s s; see %s", m->timeout, m->log);
 }
@@ -238,7 +250,7 @@ int cmd_vm(cfg_t *c, int argc, char **argv) {
                                          plat_exists(m.disk) ? "stopped" : "not set up");
     else if (!strcmp(op, "stop")) {
         if (!running(&m)) { puts("not running"); return 0; }
-        ssh_run(&m, "su -m root -c 'shutdown -p now' 2>/dev/null || sudo poweroff", NULL);
+        ssh_run(&m, m.poweroff, NULL);
         {
             int i;
             for (i = 0; i < 10 && running(&m); i++) NAP();
