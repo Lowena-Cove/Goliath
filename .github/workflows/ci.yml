@@ -1,0 +1,42 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y cmake libsdl2-dev python3-tk xvfb desktop-file-utils \
+            gcc-multilib wine wine64 wine32:i386 gcc-mingw-w64-x86-64
+      - run: cmake -S . -B build -DPYTHON3=/usr/bin/python3
+      - run: cmake --build build -j4
+      - run: ctest --test-dir build --output-on-failure
+      - name: Run a real Windows program through Goliath
+        run: |
+          printf '#include <stdio.h>\nint main(void){puts("hello-from-windows");return 3;}\n' > h.c
+          x86_64-w64-mingw32-gcc h.c -o hello.exe
+          set +e
+          out=$(./build/goliath run hello.exe); code=$?
+          echo "$out"; test $code -eq 3 && echo "$out" | grep -q hello-from-windows
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G "Visual Studio 17 2022" -DGOLIATH_RETRO=OFF
+      - run: cmake --build build --config Release
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Run a native Windows program through Goliath
+        shell: bash
+        run: |
+          cp data/defaults.ini build/Release/
+          ./build/Release/goliath.exe run "C:/Windows/System32/whoami.exe"
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DGOLIATH_RETRO=OFF
+      - run: cmake --build build
+      - run: ctest --test-dir build -R core --output-on-failure
+      - run: ./build/goliath identify /bin/ls && ./build/goliath run /bin/echo -- ok

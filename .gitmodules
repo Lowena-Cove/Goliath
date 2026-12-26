@@ -1,0 +1,24 @@
+[submodule "modules/wine"]
+	path = modules/wine
+	url = https://gitlab.winehq.org/wine/wine.git
+	shallow = true
+[submodule "modules/android_translation_layer"]
+	path = modules/android_translation_layer
+	url = https://gitlab.com/android_translation_layer/android_translation_layer.git
+	shallow = true
+[submodule "modules/darling"]
+	path = modules/darling
+	url = https://github.com/darlinghq/darling.git
+	shallow = true
+[submodule "modules/ipasim"]
+	path = modules/ipasim
+	url = https://github.com/ipasimulator/ipasim.git
+	shallow = true
+[submodule "modules/touchHLE"]
+	path = modules/touchHLE
+	url = https://github.com/touchHLE/touchHLE.git
+	shallow = true
+[submodule "modules/libretro-common"]
+	path = modules/libretro-common
+	url = https://github.com/libretro/libretro-common.git
+	shallow = true
